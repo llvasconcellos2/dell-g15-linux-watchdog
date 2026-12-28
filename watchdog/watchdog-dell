@@ -1,0 +1,34 @@
+#!/usr/bin/python3
+"""Liga o watchdog intel_oc_wdt e o renova a cada 5 s, com prazo de 60 s."""
+import ctypes, fcntl, glob, os, signal, struct, subprocess, sys, threading
+
+DISPOSITIVO = "/sys/bus/platform/devices/INTC109C:00"
+WDIOC_SETTIMEOUT = 0xC0045706
+parar = threading.Event()
+for sinal in (signal.SIGTERM, signal.SIGINT):
+    signal.signal(sinal, lambda *_: parar.set())
+
+# O módulo do Fedora ainda não conhece este identificador (kernel, commit 3f27cde1da79).
+if not os.path.exists(f"{DISPOSITIVO}/driver"):
+    with open(f"{DISPOSITIVO}/driver_override", "w") as f:
+        f.write("intel_oc_wdt")
+    subprocess.run(["/usr/sbin/modprobe", "intel_oc_wdt"], check=True)
+    if not os.path.exists(f"{DISPOSITIVO}/driver"):
+        with open("/sys/bus/platform/drivers/intel_oc_wdt/bind", "w") as f:
+            f.write("INTC109C:00")
+subprocess.run(["/usr/bin/udevadm", "settle"], check=False)
+
+nome = next((c.split("/")[-2] for c in glob.glob("/sys/class/watchdog/watchdog*/identity")
+             if open(c).read().strip() == "intel_oc_wdt"), None)
+if nome is None:
+    sys.exit("O driver intel_oc_wdt não assumiu o dispositivo.")
+ctypes.CDLL(None).mlockall(3)  # Sem ir para o swap: a falta de memória não atrasa a renovação.
+fd = os.open(f"/dev/{nome}", os.O_WRONLY | os.O_CLOEXEC)
+prazo = struct.unpack("i", fcntl.ioctl(fd, WDIOC_SETTIMEOUT, struct.pack("i", 60)))[0]
+print(f"/dev/{nome} ligado, prazo de {prazo} s, renovado a cada 5 s", flush=True)
+while True:
+    os.write(fd, b"\0")
+    if parar.wait(5):
+        break
+os.write(fd, b"V")  # Desliga o watchdog ao parar o serviço.
+os.close(fd)

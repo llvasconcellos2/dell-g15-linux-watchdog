@@ -1,0 +1,13 @@
+[Unit]
+Description=Reinicia o Dell sozinho se ele congelar (intel_oc_wdt)
+
+[Service]
+ExecStart=/usr/local/sbin/watchdog-dell
+Restart=always
+RestartSec=2
+CPUSchedulingPolicy=fifo
+CPUSchedulingPriority=50
+OOMScoreAdjust=-1000
+
+[Install]
+WantedBy=multi-user.target
